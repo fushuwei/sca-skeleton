@@ -22,11 +22,18 @@ import "./styles/quasar-flat.scss"; // 导入全局直角风格样式覆盖。
 import "@repo/ui/styles/quasar-notify.scss"; // Quasar Notify 企业级样式覆盖（admin/portal 共享）。
 import "@repo/ui/styles/quasar-dialog.scss"; // Quasar Dialog 企业级样式覆盖。
 import "./styles/admin-layout-dark.scss"; // AdminLayout 壳层在 Dark 模式下的颜色修补。
-import { registerAdminTokenSync, registerAdminTranslator } from "./apis/http";
+import {
+  registerAdminTokenSync,
+  registerAdminTranslator,
+  registerAdminLoginNavigator,
+  sessionController
+} from "./apis/http";
 import { useAuthStore } from "./stores/auth";
+import { setupCrossTabSessionSync } from "@repo/shared";
 import { setupQuasarNotify } from "@repo/ui";
 import { createMaterialSymbolsIconMapFn } from "@repo/ui/setup-icon-map";
 import { vMaskClose } from "./directives/maskClose";
+import { TOKEN_STORAGE_KEY, REFRESH_TOKEN_STORAGE_KEY } from "./constants/auth-storage";
 
 const app = createApp(App); // 创建 Vue 应用实例。
 const pinia = createPinia(); // 创建 Pinia 状态管理实例。
@@ -39,6 +46,29 @@ const initialDark = readInitialDark(); // 默认 Light（false）；详见 admin
 app.use(pinia); // 挂载 Pinia 到应用实例。
 registerAdminTokenSync((accessToken, refreshToken) => {
   useAuthStore().syncOAuthTokens(accessToken, refreshToken);
+});
+// 会话失效时走 SPA 路由跳转（整页刷新会冲掉刚弹出的提示）；已在登录页则不再重复导航
+registerAdminLoginNavigator((reason) => {
+  if (router.currentRoute.value.name === "Login") return;
+  const redirect = router.currentRoute.value.fullPath;
+  void router
+    .push({
+      name: "Login",
+      query: {
+        ...(redirect && redirect !== "/" ? { redirect } : {}),
+        ...(reason === "elsewhere" ? { reason } : {})
+      }
+    })
+    .catch(() => {
+      // 导航被守卫中止 / 重定向时静默，未登录态本就会被守卫导向 Login
+    });
+});
+// 同源其他标签页登出时同步结束本标签页会话（storage 事件只在其他标签页触发，不会自触发）
+setupCrossTabSessionSync({
+  tokenStorageKey: TOKEN_STORAGE_KEY,
+  refreshTokenStorageKey: REFRESH_TOKEN_STORAGE_KEY,
+  isLoggedIn: () => useAuthStore().isLoggedIn,
+  onSessionEndedElsewhere: () => sessionController.endSession("elsewhere")
 });
 // 注入 i18n 翻译函数，供 HTTP 错误拦截器国际化提示文案（超时、网络异常等）
 registerAdminTranslator((key, params) => i18n.global.t(key, params as Record<string, string | number>));

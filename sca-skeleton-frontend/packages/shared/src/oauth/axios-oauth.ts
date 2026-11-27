@@ -3,6 +3,7 @@ import {
   API_SUCCESS_CODE,
   API_UNAUTHORIZED_CODE
 } from "./constants";
+import type { SessionController } from "./session-controller";
 import type { OAuthAppConfig } from "./password-grant";
 import { refreshAccessToken } from "./password-grant";
 
@@ -14,12 +15,16 @@ export interface OAuthAxiosOptions {
   getAccessToken: () => string | null;
   getRefreshToken: () => string | null;
   setTokens: (accessToken: string, refreshToken?: string) => void;
-  clearTokens: () => void;
   getOAuthConfig: () => OAuthAppConfig;
   /** refresh 成功后同步 Pinia 等内存态（可选）。 */
   onTokensUpdated?: (accessToken: string, refreshToken?: string) => void;
-  /** 令牌失效且刷新失败时，由 SPA 导航到登录页（可选）。 */
-  redirectToLogin?: () => void;
+  /**
+   * 会话失效的统一出口（必填），同时独占令牌清理职责。
+   * HTTP 401、业务码 40100、其他标签页登出三条路径共用它，
+   * 由调用方在启动阶段用 createSessionController 构造并注入，
+   * 保证清理 / 提示 / 跳转的副作用与去重状态全局唯一。
+   */
+  sessionController: SessionController;
   unauthorizedCode?: number;
   /** 全局通知回调，用于在 HTTP 错误时弹出提示（可选）。 */
   showNotification?: (type: NotificationType, message: string) => void;
@@ -55,22 +60,27 @@ function resolveMessage(
   return options.translate ? options.translate(key) : fallback;
 }
 
-/**
- * 构造一个"已弹出通知"的 reject 错误，并打上 `_notificationHandled` 标记。
- * <p>
- * 用于响应拦截器各分支，调用方 catch 块可通过 {@link isNotificationHandled}
- * 判定后跳过重复提示。
- */
-function rejectHandled(message: string): Promise<never> {
-  const handled = new Error(message);
-  (handled as Error & { _notificationHandled?: boolean })._notificationHandled = true;
-  return Promise.reject(handled);
-}
-
 /** Error 上附加的内部标记类型。 */
 interface TaggedError extends Error {
   _notificationHandled?: boolean;
   _transient?: boolean;
+}
+
+/**
+ * 构造"已弹出通知"的错误对象，打上 `_notificationHandled` 标记。
+ * <p>
+ * 用于响应拦截器与业务码分支，调用方 catch 块可通过 {@link isNotificationHandled}
+ * 判定后跳过重复提示，避免用 common.loadFail 覆盖真实的会话失效语义。
+ */
+function buildHandledError(message: string): TaggedError {
+  const err = new Error(message) as TaggedError;
+  err._notificationHandled = true;
+  return err;
+}
+
+/** 响应拦截器专用：构造"已弹出通知"的错误并 reject。 */
+function rejectHandled(message: string): Promise<never> {
+  return Promise.reject(buildHandledError(message));
 }
 
 /**
@@ -138,10 +148,10 @@ async function refreshAccessTokenOnce(options: OAuthAxiosOptions): Promise<Refre
 }
 
 /**
- * 创建带 Bearer 注入、401 静默 refresh、业务码未认证跳转的 Axios 实例。
+ * 创建带 Bearer 注入、401 静默 refresh、业务码未认证处理的 Axios 实例。
  *
- * 密码模式下，令牌失效且刷新失败时调用 {@link OAuthAxiosOptions.redirectToLogin}
- * 导航到 SPA 登录页（由各 SPA 提供具体实现）。
+ * 密码模式下，令牌失效且刷新失败时通过 {@link OAuthAxiosOptions.sessionController}
+ * 统一结束会话（清理令牌、弹提示、跳登录页）；HTTP 401 与业务码 40100 共用同一出口。
  */
 export function createOAuthAxiosInstance(
   options: OAuthAxiosOptions,
@@ -152,6 +162,11 @@ export function createOAuthAxiosInstance(
   instance.interceptors.request.use((config) => {
     const token = options.getAccessToken();
     if (token) {
+      // 重新登录后的首个带 token 请求会走到这里：复位会话结束标志，
+      // 保证下一次真正的会话失效仍能触发完整流程（无需在登录逻辑里手工复位）。
+      if (options.sessionController.isEnding()) {
+        options.sessionController.reset();
+      }
       config.headers.set("Authorization", `Bearer ${token}`);
     }
     return config;
@@ -173,15 +188,12 @@ export function createOAuthAxiosInstance(
         return Promise.reject(buildTransientError(msg));
       }
     }
-    // 令牌刷新失败（或请求已被重试过）：仅当本地仍有令牌时清理并跳转登录，避免并发 401 重复触发副作用。
-    // 多个并发 401 共享同一个 refreshPromise，resolve 后同步逐个执行本分支：
-    // 第一个调用 clearTokens() 后 localStorage 被清空，后续调用 getAccessToken() 返回 null，跳过副作用。
-    if (options.getAccessToken()) {
-      options.clearTokens();
-      options.onTokensUpdated?.("", undefined);
-      options.redirectToLogin?.();
-    }
-    return Promise.reject(new Error(resolveMessage(options, "api.unauthorized", "登录已过期，请重新登录")));
+    // 令牌刷新失败（或请求已被重试过）：无条件结束会话，去重由 sessionController 的 once 语义保证。
+    // 不能用 getAccessToken() 是否为空来判断"副作用是否已执行"——同源 localStorage 会被其他
+    // 标签页的登出清空，那样会把本标签页误判为已登出，导致跳过提示与跳转、人还留在业务页。
+    options.sessionController.endSession("expired");
+    // 标记为"已弹通知"，让业务 catch 的 isNotificationHandled 跳过 common.loadFail 兜底
+    return rejectHandled(resolveMessage(options, "api.unauthorized", "登录已过期，请重新登录"));
   }
 
   instance.interceptors.response.use(
@@ -232,7 +244,7 @@ export function createOAuthAxiosInstance(
 }
 
 /**
- * 统一业务 envelope 请求：校验 code，未认证时尝试 refresh 或跳转登录。
+ * 统一业务 envelope 请求：校验 code，未认证时尝试 refresh 或结束会话。
  */
 export async function oauthRequest<T>(
   instance: AxiosInstance,
@@ -257,13 +269,13 @@ export async function oauthRequest<T>(
       const msg = resolveMessage(options, "api.networkError", "网络异常，请稍后重试");
       throw buildTransientError(msg);
     }
-    // 令牌刷新失败：仅当本地仍有令牌时清理并跳转登录，避免并发重复触发副作用
-    if (options.getAccessToken()) {
-      options.clearTokens();
-      options.onTokensUpdated?.("", undefined);
-      options.redirectToLogin?.();
-    }
-    throw new Error(payload.message || resolveMessage(options, "api.unauthorized", "登录已过期，请重新登录"));
+    // 令牌刷新失败：无条件结束会话，去重由 sessionController 的 once 语义保证。
+    // 后端以 HTTP 200 + 业务码 40100 表达未认证，响应拦截器的 error 分支完全不参与，
+    // 因此这里必须与 handleUnauthorized 共用同一出口，不能各写一套逻辑。
+    options.sessionController.endSession("expired");
+    // 文案统一走 i18n（后端 message 始终是中文，en-US 下会串味）；
+    // 打上"已弹通知"标记，避免业务 catch 用「加载失败，请稍后重试」误导用户重试。
+    throw buildHandledError(resolveMessage(options, "api.unauthorized", "登录已过期，请重新登录"));
   }
   return payload;
 }

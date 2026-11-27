@@ -3,6 +3,10 @@ export const PROJECT_NAME = "sca-skeleton-frontend";
 export { API_SUCCESS_CODE, API_UNAUTHORIZED_CODE } from "./oauth/constants";
 export { createOAuthAxiosInstance, oauthRequest, isNotificationHandled, isTransientNetworkError } from "./oauth/axios-oauth";
 export type { OAuthAxiosOptions } from "./oauth/axios-oauth";
+export { createSessionController } from "./oauth/session-controller";
+export type { SessionController, SessionControllerOptions, SessionEndReason, SessionNotificationType } from "./oauth/session-controller";
+export { setupCrossTabSessionSync } from "./oauth/cross-tab-session";
+export type { CrossTabSessionOptions } from "./oauth/cross-tab-session";
 export { showToast, setNotifier } from "./oauth/toast";
 export type { NotificationType, Notifier } from "./oauth/toast";
 

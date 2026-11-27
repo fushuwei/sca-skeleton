@@ -21,10 +21,17 @@ import "./styles/material-symbols-axes.scss"; // Material Symbols Rounded：子�
 import "./styles/quasar-flat.scss";
 import "@repo/ui/styles/quasar-notify.scss";
 import "@repo/ui/styles/quasar-dialog.scss";
-import { registerPortalTokenSync, registerPortalTranslator } from "./apis/http";
+import {
+  registerPortalTokenSync,
+  registerPortalTranslator,
+  registerPortalLoginNavigator,
+  sessionController
+} from "./apis/http";
 import { usePortalAuthStore } from "./stores/auth";
+import { setupCrossTabSessionSync } from "@repo/shared";
 import { setupQuasarNotify } from "@repo/ui";
 import { createMaterialSymbolsIconMapFn } from "@repo/ui/setup-icon-map";
+import { TOKEN_STORAGE_KEY, REFRESH_TOKEN_STORAGE_KEY } from "./constants/auth-storage";
 
 const app = createApp(App);
 const pinia = createPinia();
@@ -37,6 +44,29 @@ const initialDark = readInitialDark();
 app.use(pinia);
 registerPortalTokenSync((accessToken, refreshToken) => {
   usePortalAuthStore().syncOAuthTokens(accessToken, refreshToken);
+});
+// 会话失效时走 SPA 路由跳转（整页刷新会冲掉刚弹出的提示）；已在登录页则不再重复导航
+registerPortalLoginNavigator((reason) => {
+  if (router.currentRoute.value.name === "Login") return;
+  const redirect = router.currentRoute.value.fullPath;
+  void router
+    .push({
+      name: "Login",
+      query: {
+        ...(redirect && redirect !== "/" ? { redirect } : {}),
+        ...(reason === "elsewhere" ? { reason } : {})
+      }
+    })
+    .catch(() => {
+      // 导航被守卫中止 / 重定向时静默，未登录态本就会被守卫导向 Login
+    });
+});
+// 同源其他标签页登出时同步结束本标签页会话（storage 事件只在其他标签页触发，不会自触发）
+setupCrossTabSessionSync({
+  tokenStorageKey: TOKEN_STORAGE_KEY,
+  refreshTokenStorageKey: REFRESH_TOKEN_STORAGE_KEY,
+  isLoggedIn: () => usePortalAuthStore().isLoggedIn,
+  onSessionEndedElsewhere: () => sessionController.endSession("elsewhere")
 });
 // 注入 i18n 翻译函数，供 HTTP 错误拦截器国际化提示文案（超时、网络异常等）
 registerPortalTranslator((key, params) => i18n.global.t(key, params as Record<string, string | number>));

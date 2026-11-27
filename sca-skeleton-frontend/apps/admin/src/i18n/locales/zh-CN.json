@@ -61,7 +61,8 @@
     "forbidden": "权限不足，无法访问该功能",
     "tooManyRequests": "请求过于频繁，请稍后重试",
     "serverError": "服务器异常，请稍后重试",
-    "unauthorized": "登录已过期，请重新登录"
+    "unauthorized": "登录已过期，请重新登录",
+    "sessionEndedElsewhere": "您的登录已在其他标签页结束，请重新登录"
   },
   "layout": {
     "brandTitle": "新易云大数据平台",

@@ -35,7 +35,8 @@
     "forbidden": "Permission denied",
     "tooManyRequests": "Too many requests, please try later",
     "serverError": "Server error, please try again",
-    "unauthorized": "Session expired, please sign in again"
+    "unauthorized": "Session expired, please sign in again",
+    "sessionEndedElsewhere": "Your session has ended in another tab. Please sign in again."
   },
   "home": {
     "welcomeTitle": "Welcome to Data Platform",
