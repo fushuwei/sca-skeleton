@@ -1,5 +1,4 @@
 import { createOAuthAxiosInstance, createSessionController, oauthRequest, showToast } from "@repo/shared";
-import type { SessionEndReason } from "@repo/shared";
 import { getPortalOAuthConfig } from "../config/oauth";
 import {
   REFRESH_TOKEN_STORAGE_KEY,
@@ -34,7 +33,7 @@ export function registerPortalTranslator(
   translateFn = fn;
 }
 
-let loginNavigator: ((reason: SessionEndReason) => void) | undefined;
+let loginNavigator: (() => void) | undefined;
 
 /**
  * 注册「会话失效 → 跳登录页」的导航实现。
@@ -43,9 +42,7 @@ let loginNavigator: ((reason: SessionEndReason) => void) | undefined;
  * 会形成循环依赖，故与 tokenSync / translator 一样在 main.ts 启动阶段延迟注入。
  * 用 SPA 路由跳转而非 window.location.href：整页刷新会冲掉刚弹出的会话失效提示。
  */
-export function registerPortalLoginNavigator(
-  fn: (reason: SessionEndReason) => void
-): void {
+export function registerPortalLoginNavigator(fn: () => void): void {
   loginNavigator = fn;
 }
 
@@ -65,9 +62,9 @@ export const sessionController = createSessionController({
     showToast(message, type);
   },
   translate: (key) => translateFn?.(key) ?? key,
-  redirectToLogin: (reason) => {
+  redirectToLogin: () => {
     if (loginNavigator) {
-      loginNavigator(reason);
+      loginNavigator();
       return;
     }
     // 兜底：导航实现尚未注入时（启动早期异常）仍保证能离开业务页

@@ -46,16 +46,13 @@ registerPortalTokenSync((accessToken, refreshToken) => {
   usePortalAuthStore().syncOAuthTokens(accessToken, refreshToken);
 });
 // 会话失效时走 SPA 路由跳转（整页刷新会冲掉刚弹出的提示）；已在登录页则不再重复导航
-registerPortalLoginNavigator((reason) => {
+registerPortalLoginNavigator(() => {
   if (router.currentRoute.value.name === "Login") return;
   const redirect = router.currentRoute.value.fullPath;
   void router
     .push({
       name: "Login",
-      query: {
-        ...(redirect && redirect !== "/" ? { redirect } : {}),
-        ...(reason === "elsewhere" ? { reason } : {})
-      }
+      query: redirect && redirect !== "/" ? { redirect } : {}
     })
     .catch(() => {
       // 导航被守卫中止 / 重定向时静默，未登录态本就会被守卫导向 Login

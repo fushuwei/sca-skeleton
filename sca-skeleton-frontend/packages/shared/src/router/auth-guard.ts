@@ -44,6 +44,13 @@ export interface AuthGuardConfig {
   tokenStorageKey: string;
   /** localStorage 中 refresh_token 的存储键 */
   refreshTokenStorageKey: string;
+  /**
+   * 会话是否已被 sessionController 结束（可选）。
+   * fetchProfile 抛出"已弹通知"错误且此值为 true 时，说明错误同时触发了
+   * endSession（仅 401/40100 刷新失败会走到这里），endSession 已在跳转 Login，
+   * 守卫放行会让目标业务页短暂渲染一帧；返回 Login 收敛导航以消除闪烁。
+   */
+  isSessionEnding?: () => boolean;
 }
 
 /** 静默续期的判定结果。 */
@@ -155,9 +162,15 @@ export function createAuthGuard(config: AuthGuardConfig): (router: Router) => vo
               // 持续网络故障：保留令牌放行，用缓存菜单渲染（profile 缺失时布局有兜底文案）
               return true;
             }
-            // 已弹提示的真实 HTTP 错误（如 500/403/429）：不是登录失效，保留令牌并放行
+            // 已弹提示的真实 HTTP 错误（如 500/403/429/40100）：不是登录失效，保留令牌并放行
             if (isNotificationHandled(error)) {
               resetRetry(transientRetry);
+              // 例外：若错误同时触发了 endSession（401/40100 刷新失败），endSession 已在跳转
+              // Login，此处放行会让目标业务页短暂渲染一帧，改道 Login 收敛导航消除闪烁。
+              // 注意不能仅凭 isNotificationHandled 判断——403/429/5xx 也是 handled，但不应跳 Login。
+              if (config.isSessionEnding?.()) {
+                return { name: "Login", query: { redirect: to.fullPath } };
+              }
               return true;
             }
             // 真正的认证失败（401 且 refresh 也失败）：清除令牌，重定向到登录页

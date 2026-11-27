@@ -181,6 +181,11 @@ export const useAuthStore = defineStore("auth", {
      *
      * 密码模式下为无状态认证，仅需吊销 access_token / refresh_token 并清理本地存储，
      * 不再需要后端表单提交跳转。
+     *
+     * 主动登出**有意不走** sessionController.endSession()：无需弹"登录已过期"提示。
+     * 跨标签页同步依赖 resetState() 清空共享存储触发其他标签页的 storage 事件 →
+     * endSession("elsewhere")，链路完整。若将来 sessionController 增加副作用（如埋点），
+     * 需评估是否同步到此处。
      */
     async logout(router: Router): Promise<void> {
       const config = getAdminOAuthConfig();

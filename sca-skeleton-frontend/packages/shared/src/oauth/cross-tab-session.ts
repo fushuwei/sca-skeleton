@@ -5,6 +5,10 @@
  * 因此用它广播登出既无需额外引入 BroadcastChannel，也能覆盖「清缓存 / 别处登出」等场景。
  *
  * 只监听"原本有值 → 被移除或清空"的变更：登录写入新令牌、静默续期刷新令牌都不应触发登出。
+ *
+ * 已知不覆盖的场景：localStorage.clear() 事件的 key 为 null，会被 key 过滤拦下（有意为之，
+ * 避免引入额外的判定分支）。该场景下本标签页的下一个受保护请求会收到 40100，
+ * 由 oauthRequest → endSession("expired") 兜底，仅提示文案降级，登出链路仍然闭合。
  */
 
 export interface CrossTabSessionOptions {
@@ -28,7 +32,9 @@ export function setupCrossTabSessionSync(
   const watchedKeys = new Set([options.tokenStorageKey, options.refreshTokenStorageKey]);
 
   const handler = (event: StorageEvent): void => {
-    // 只关心 localStorage；sessionStorage 的变更不应触发登出
+    // 只关心 localStorage；sessionStorage 的变更不应触发登出。
+    // storageArea 为 null 时放行，由下方 key / oldValue / newValue 过滤兜底
+    // （只有目标键"原本有值 → 被清空"能通过，正是要捕获的事件特征）。
     if (event.storageArea && event.storageArea !== window.localStorage) return;
     if (!event.key || !watchedKeys.has(event.key)) return;
     // 只有"原本有值 → 被移除/清空"才算登出
